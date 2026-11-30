@@ -290,7 +290,16 @@ def _merge(
     """Dispatch to the right property-level merge for this template's format."""
     if template_name.endswith(".rktd"):
         racket_result = racket_prefs.merge(base, theirs, ours)
-        return racket_result.content, racket_result.applied, racket_result.skipped
+        content, forced = racket_prefs.require_test_coverage(racket_result.content)
+        if not forced:
+            return content, racket_result.applied, racket_result.skipped
+        # Coverage is enforced even where the merge left a customized
+        # language-settings entry alone (2026-11-30: 77 students were stuck
+        # on the Aug 25 default's "debug" because the first run had no
+        # baseline), so that entry is no longer "skipped".
+        lang_key = racket_prefs.LANGUAGE_SETTINGS_KEY
+        skipped = [s for s in racket_result.skipped if s[0] != lang_key]
+        return content, [*racket_result.applied, "test-coverage"], skipped
     xfconf_result = xfconf.merge(base, theirs, ours)
     return xfconf_result.xml, xfconf_result.applied, xfconf_result.skipped
 

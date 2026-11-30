@@ -112,3 +112,56 @@ def test_multiple_entries_are_each_evaluated_independently() -> None:
     assert result.skipped == [("b", "customized")]
     assert "(a 2)" in result.content
     assert "(b customized)" in result.content
+
+
+_LANG = racket_prefs.LANGUAGE_SETTINGS_KEY
+_MODULE_DEBUG = (
+    f"({_LANG} ((-32768) (#6(#t print mixed-fraction-e #f #t debug)"
+    " (default) #0() #f #t #t ((test) (main)) #t)))"
+)
+
+
+def test_require_test_coverage_switches_debug_on_and_keeps_the_rest() -> None:
+    content, changed = racket_prefs.require_test_coverage(
+        _prefs("(a 1)", _MODULE_DEBUG, "(b 2)")
+    )
+
+    assert changed
+    assert _MODULE_DEBUG.replace(" debug)", " test-coverage)") in content
+    assert "(a 1)" in content and "(b 2)" in content
+    assert content.index("(a 1)") < content.index(_LANG) < content.index("(b 2)")
+
+
+def test_require_test_coverage_handles_other_student_shapes() -> None:
+    shapes = [
+        f"({_LANG} ((-500 -500 1) (#6(#t constructor repeating-decimal #f #t none)"
+        " #f () #f)))",
+        f"({_LANG} ((-32768) (#6(#true print mixed-fraction-e #false #true debug)"
+        " (default) #0() #false #true #true ((test) (main)) #true)))",
+        f"({_LANG} ((-32768) (#6(#t print mixed-fraction-e #f #t lang-default)"
+        " (default) #0() #f #t #t ((test) (main)) #t)))",
+    ]
+    for entry in shapes:
+        content, changed = racket_prefs.require_test_coverage(_prefs(entry))
+        assert changed, entry
+        assert "test-coverage)" in content
+
+
+def test_require_test_coverage_leaves_coverage_and_missing_entries_alone() -> None:
+    already = _prefs(_MODULE_DEBUG.replace(" debug)", " test-coverage)"))
+    assert racket_prefs.require_test_coverage(already) == (already, False)
+
+    no_lang = _prefs("(a 1)")
+    assert racket_prefs.require_test_coverage(no_lang) == (no_lang, False)
+
+
+def test_require_test_coverage_ignores_debug_in_other_entries() -> None:
+    recent = (
+        "(plt:framework-pref:drracket:recent-language-names"
+        ' (("Determine language from source" #6(#t print mixed-fraction-e #f #t debug))))'
+    )
+    prefs = _prefs(recent, _MODULE_DEBUG)
+    content, changed = racket_prefs.require_test_coverage(prefs)
+
+    assert changed
+    assert recent in content
