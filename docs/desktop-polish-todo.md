@@ -159,6 +159,8 @@ instead — see `docs/DECISIONS.md`, "Student default configuration".
       than a Mint alias. `data/xfce4-panel-default.xml`, tested in
       `test_students.py`. VS Code launcher added 2026-08-25, positioned
       after DrRacket and before the terminal to match Todd's live edit.
+      VS Code 1.145 renamed its file to `com.microsoft.VSCode.desktop`, so the
+      launcher now points there (2026-11-30); `code.desktop` showed as a blank launcher.
 - [x] **Panel clock shows seconds** — confirmed 2026-08-21 alongside the
       above. Real property is `digital-time-format` (not `digital-format`,
       which silently does nothing on the actual clock plugin), set to

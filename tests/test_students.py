@@ -236,7 +236,7 @@ def test_configure_skel_panel_drops_power_manager_and_has_launchers_in_order(
         "thunar.desktop",
         "google-chrome.desktop",
         "drracket.desktop",
-        "code.desktop",
+        "com.microsoft.VSCode.desktop",
         "xfce4-terminal.desktop",
     ]
     positions = [record.message.index(name) for name in launchers]
