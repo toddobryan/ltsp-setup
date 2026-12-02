@@ -232,3 +232,17 @@ def test_configure_chrome_cache_policy_respects_configured_size(
     target = common.CHROME_POLICY_DIR / "disk-cache.json"
     [record] = [r for r in caplog.records if r.message.startswith(f"write {target}:")]
     assert "52428800" in record.message
+
+
+def test_configure_xfce_kiosk_stops_students_saving_sessions(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="ltsp-setup")
+    ctx = Context(Settings(), Runner(dry_run=True))
+    common.configure_xfce_kiosk(ctx)
+
+    prefix = f"write {common.XFCE_KIOSKRC}:"
+    [record] = [r for r in caplog.records if r.message.startswith(prefix)]
+    lines = [line.strip() for line in record.message.splitlines()]
+    section = lines.index("[xfce4-session]")
+    assert "SaveSession=%sudo" in lines[section:]

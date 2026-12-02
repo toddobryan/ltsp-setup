@@ -67,6 +67,7 @@ def _desktop(ctx: Context) -> None:
     common.configure_session_lock(ctx)
     common.configure_chrome_singleton_cleanup(ctx)
     common.configure_chrome_cache_policy(ctx)
+    common.configure_xfce_kiosk(ctx)
 
 
 def _client_monitors(ctx: Context) -> None:

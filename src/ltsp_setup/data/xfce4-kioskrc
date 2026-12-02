@@ -1,0 +1,10 @@
+# ltsp-setup: Xfce lockdown ("kiosk mode"), installed by the desktop stage
+# (steps/common.py::configure_xfce_kiosk). Each setting lists who may use a
+# capability: users, %groups, ALL or NONE.
+
+[xfce4-session]
+# Students can't save their session at logout. A session saved while the
+# window manager had crashed starts without it at every later login on that
+# computer: no title bars or close buttons (sjain30, 2026-12-02). Also hides
+# "Save session for future logins" in the logout dialog. Admins keep it.
+SaveSession=%sudo

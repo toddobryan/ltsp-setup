@@ -19,6 +19,7 @@ MIMEAPPS_LIST = Path("/etc/xdg/mimeapps.list")
 ICON_THEME_ROOT = Path("/usr/share/icons")
 LOCAL_SBIN = Path("/usr/local/sbin")
 PAM_LIGHTDM = Path("/etc/pam.d/lightdm")
+XFCE_KIOSKRC = Path("/etc/xdg/xfce4/kiosk/kioskrc")
 
 # Marks whether the session-lock lines have already been inserted into
 # /etc/pam.d/lightdm, so a re-run doesn't insert them twice.
@@ -427,3 +428,18 @@ def configure_chrome_cache_policy(ctx: Context) -> None:
             "chrome-cache-policy.json", {"DISK_CACHE_SIZE_BYTES": size_bytes}
         ),
     )
+
+
+def configure_xfce_kiosk(ctx: Context) -> None:
+    """Stop students saving their Xfce session at logout.
+
+    A saved session is restarted exactly as saved at every later login on
+    that computer, so one saved while xfwm4 had crashed left a student with
+    no window manager -- no title bars or close buttons -- until the file in
+    ~/.cache/sessions was removed (sjain30, 2026-12-02). Kiosk mode rather
+    than the SaveOnExit setting, because a student who ticked "Save session"
+    has SaveOnExit in their own xfconf, which overrides any system default.
+    Sessions already saved still load; ~sysadmin/student-login-fix has
+    no-wm-sessions.sh for those.
+    """
+    ctx.runner.write(XFCE_KIOSKRC, templates.read("xfce4-kioskrc"))
