@@ -122,6 +122,18 @@ def test_a_logged_in_user_wins_over_the_greeter_and_closing_sessions_are_ignored
     assert state.reached_login
 
 
+def test_the_probes_own_ssh_session_is_not_someone_logged_in() -> None:
+    """Seen on ltsp04 (2026-12-03): the probe's root SSH login made a
+    client at its login screen show as "in use" by root.
+    """
+    output = (
+        "Name=root\nRemote=yes\nClass=user\nState=active\n--\n"
+        "Name=lightdm\nRemote=no\nClass=greeter\nState=active\n--\n"
+    )
+    state = lab_clients.classify(ONE, _result(0, output))
+    assert state.state == lab_clients.LOGIN_SCREEN
+
+
 def test_a_greeter_session_alone_is_the_login_screen() -> None:
     state = lab_clients.classify(ONE, _result(0, "Name=lightdm\nClass=greeter\n--\n"))
     assert state.state == lab_clients.LOGIN_SCREEN

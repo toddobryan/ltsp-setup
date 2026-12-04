@@ -48,7 +48,8 @@ SSHD_SETTINGS = (
 # Prints each logind session as Key=value lines, with "--" after each one.
 SESSIONS_COMMAND = (
     "for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do "
-    'loginctl show-session "$s" -p Class -p Name -p State; echo --; done'
+    'loginctl show-session "$s" -p Class -p Name -p State -p Remote; '
+    "echo --; done"
 )
 
 # Linux often turns Wake-on-LAN off on the way down, so arm it on every
@@ -263,10 +264,16 @@ def classify(
 
     ssh exits 255 for its own failures and otherwise with the remote
     command's status, so anything else means it did connect.
+
+    Remote sessions are left out: the probe's own SSH login is one, and
+    logind counts it as a user session. Someone at the computer, and its
+    login screen, are both local.
     """
     if result.returncode == 0:
         sessions = [
-            s for s in parse_sessions(result.stdout) if s.get("State") != "closing"
+            s
+            for s in parse_sessions(result.stdout)
+            if s.get("State") != "closing" and s.get("Remote") != "yes"
         ]
         users = sorted(
             {s.get("Name", "?") for s in sessions if s.get("Class") == "user"}
