@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from rich.table import Table
 
 from ltsp_setup import config as config_module
 from ltsp_setup import plans, stages
 from ltsp_setup.lab.virt import Virt
 from ltsp_setup.runner import Runner, StepFailed, console
 from ltsp_setup.stages import Context
-from ltsp_setup.steps import client, image, roster, smoke, students
+from ltsp_setup.steps import client, image, lab_clients, roster, smoke, students
 
 LOG_FILE = Path("/var/log/ltsp-setup.log")
 
@@ -44,7 +45,12 @@ app.add_typer(server_app, name="server")
 app.add_typer(client_app, name="client")
 app.add_typer(lab_app, name="lab")
 app.add_typer(image_app, name="image")
+clients_app = typer.Typer(
+    help="Power the lab computers off, reboot or wake them, and check on them.",
+    no_args_is_help=True,
+)
 app.add_typer(student_app, name="student")
+app.add_typer(clients_app, name="clients")
 
 DebugOption = Annotated[
     bool,
@@ -784,6 +790,178 @@ def student_push(
         console.print(f"  [yellow]skipped[/yellow] {entry} ({reason})")
     if not (result.pushed or result.replaced or result.unchanged or result.skipped):
         console.print("Nobody to push to.")
+
+
+# --------------------------------------------------------------- clients
+
+ClientNames = Annotated[
+    Optional[list[str]],
+    typer.Argument(
+        help="Which computers, by name (ltsp05) or number (5). Default: all of them.",
+        show_default=False,
+    ),
+]
+
+_STATE_STYLES = {
+    lab_clients.LOGIN_SCREEN: "green",
+    lab_clients.IN_USE: "cyan",
+    lab_clients.OFF: "dim",
+}
+
+
+def _print_client_states(states: list[lab_clients.ClientState]) -> None:
+    table = Table("Computer", "Address", "State", "Detail")
+    for item in states:
+        style = _STATE_STYLES.get(item.state, "yellow")
+        table.add_row(
+            item.client.name,
+            item.client.address,
+            f"[{style}]{item.state}[/{style}]",
+            item.detail,
+        )
+    console.print(table)
+
+
+def _power_clients(
+    action: str, names: list[str] | None, debug: bool, config: Path | None
+) -> None:
+    """Shared body of `clients off` and `clients reboot`."""
+    _require_root(debug)
+    ctx = _context(debug, config)
+    targets = lab_clients.select(lab_clients.lab_clients(ctx), names or [])
+    states = lab_clients.probe_all(ctx, targets)
+    _print_client_states(states)
+    reachable = [s.client for s in states if s.reachable]
+    if not reachable:
+        console.print("Nothing to do: none of them can be reached over SSH.")
+        return
+    failed = lab_clients.power(ctx, reachable, action)
+    if ctx.runner.dry_run:
+        return
+    for failed_client, reason in failed:
+        console.print(f"[bold red]{failed_client.name}:[/bold red] {reason}")
+    done = len(reachable) - len(failed)
+    verb = "Powering off" if action == "off" else "Rebooting"
+    console.print(f"[bold green]{verb} {done} computer(s).[/bold green]")
+    skipped = [s.client.name for s in states if not s.reachable]
+    if skipped:
+        console.print(f"Skipped (off or unreachable): {', '.join(skipped)}")
+
+
+@clients_app.command("status")
+def clients_status(names: ClientNames = None, config: ConfigOption = None) -> None:
+    """Show which lab computers are off, at the login screen, or in use.
+
+    "up, no SSH" means a computer is on but booted without SSH access:
+    either before `clients enable-ssh`, or it can't be reached that way.
+    """
+    ctx = _context(False, config)
+    targets = lab_clients.select(lab_clients.lab_clients(ctx), names or [])
+    _print_client_states(lab_clients.probe_all(ctx, targets))
+
+
+@clients_app.command("off")
+def clients_off(
+    names: ClientNames = None, debug: DebugOption = True, config: ConfigOption = None
+) -> None:
+    """Shut lab computers down, arming Wake-on-LAN first so `clients wake` works.
+
+    Anyone still logged in is logged out without warning; the dry run (the
+    default) lists who that would be.
+    """
+    _power_clients("off", names, debug, config)
+
+
+@clients_app.command("reboot")
+def clients_reboot(
+    names: ClientNames = None, debug: DebugOption = True, config: ConfigOption = None
+) -> None:
+    """Restart lab computers. Anyone logged in is logged out without warning."""
+    _power_clients("reboot", names, debug, config)
+
+
+@clients_app.command("wake")
+def clients_wake(
+    names: ClientNames = None,
+    delay: Annotated[
+        Optional[float],
+        typer.Option(
+            "--delay",
+            help="Seconds between computers. Defaults to lab_clients.wake_delay_s (1.5).",
+        ),
+    ] = None,
+    wait: Annotated[
+        bool,
+        typer.Option(
+            "--wait/--no-wait",
+            help="Afterwards, wait for the login screens and report any that don't appear.",
+        ),
+    ] = True,
+    timeout: Annotated[
+        Optional[int],
+        typer.Option(
+            "--timeout",
+            help="Seconds to wait for login screens. Defaults to "
+            "lab_clients.boot_timeout_s (480).",
+        ),
+    ] = None,
+    debug: DebugOption = True,
+    config: ConfigOption = None,
+) -> None:
+    """Turn lab computers on with Wake-on-LAN, one at a time.
+
+    Then waits until each shows the login screen (or someone has logged in)
+    and lists the ones that never did. Needs Wake-on-LAN turned on in each
+    computer's BIOS, and SSH access (`clients enable-ssh`) for the check.
+    """
+    _require_root(debug)
+    ctx = _context(debug, config)
+    targets = lab_clients.select(lab_clients.lab_clients(ctx), names or [])
+    lab_clients.wake(ctx, targets, delay_s=delay)
+    if ctx.runner.dry_run or not wait:
+        return
+    limit = ctx.settings.lab_clients.boot_timeout_s if timeout is None else timeout
+    console.print(f"Waiting up to {limit}s for the login screens...")
+    states = lab_clients.wait_for_login_screens(ctx, targets, limit)
+    _print_client_states(states)
+    missing = [s for s in states if not s.reached_login]
+    if not missing:
+        console.print(
+            f"[bold green]All {len(states)} at the login screen or in use.[/bold green]"
+        )
+        return
+    console.print(
+        f"[bold red]{len(missing)} didn't reach the login screen:[/bold red] "
+        + ", ".join(f"{s.client.name} ({s.state})" for s in missing)
+    )
+    raise typer.Exit(1)
+
+
+@clients_app.command("enable-ssh")
+def clients_enable_ssh(debug: DebugOption = True, config: ConfigOption = None) -> None:
+    """Let the server's admin key in as root on every lab computer.
+
+    Adds a block to ltsp.conf's [clients] section and rebuilds the initrd, so
+    it takes effect as each computer next boots. Root by key only; password
+    logins over SSH stay off for everyone.
+    """
+    _require_root(debug)
+    ctx = _context(debug, config)
+    if lab_clients.enable_ssh(ctx) and not ctx.runner.dry_run:
+        console.print(
+            "[bold green]Done.[/bold green] Each computer accepts SSH from its next boot."
+        )
+
+
+@clients_app.command("disable-ssh")
+def clients_disable_ssh(debug: DebugOption = True, config: ConfigOption = None) -> None:
+    """Remove the lab computers' SSH access again, from their next boot."""
+    _require_root(debug)
+    ctx = _context(debug, config)
+    if lab_clients.disable_ssh(ctx) and not ctx.runner.dry_run:
+        console.print(
+            "[bold green]Done.[/bold green] Takes effect as each computer reboots."
+        )
 
 
 # --------------------------------------------------------------- collect

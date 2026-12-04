@@ -501,3 +501,33 @@ def test_remove_nofollow_does_not_reach_through_a_symlink(tmp_path: Path) -> Non
     Runner(dry_run=False).remove_nofollow(tmp_path, Path("labs/note.txt"))
 
     assert victim.exists()
+
+
+def test_inspect_runs_even_in_a_dry_run_and_keeps_the_exit_status() -> None:
+    result = Runner(dry_run=True).inspect(
+        ["sh", "-c", "echo out; echo err >&2; exit 3"]
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "err\n")
+
+
+def test_inspect_reports_a_missing_command_as_a_failure() -> None:
+    result = Runner(dry_run=True).inspect(["definitely-not-a-command-xyz"])
+    assert result.returncode == 127
+
+
+def test_inspect_gives_up_after_its_timeout() -> None:
+    result = Runner(dry_run=True).inspect(["sleep", "5"], timeout=0.1)
+    assert result.returncode == 124
+    assert "still running" in result.stderr
+
+
+def test_wake_on_lan_sends_nothing_in_a_dry_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    def no_sockets(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a dry run must not open a socket")
+
+    monkeypatch.setattr(socket, "socket", no_sockets)
+    Runner(dry_run=True).wake_on_lan("b0:0c:d1:5d:d8:e6", "192.168.67.255")

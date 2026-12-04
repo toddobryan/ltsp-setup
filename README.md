@@ -59,6 +59,23 @@ test VM and the real server and can move when a card is reseated. Set
 rename the interface to whatever `nic_for_internet` / `nic_for_ltsp` say. The
 lab assigns fixed MACs to the server VM for exactly this reason.
 
+## Powering the lab computers
+
+```bash
+sudo ltsp-setup clients enable-ssh --no-debug     # once; each computer needs a reboot to pick it up
+sudo ltsp-setup clients status                    # off, login screen, or who is logged in
+sudo ltsp-setup clients off                       # shows who would be logged out
+sudo ltsp-setup clients off --no-debug            # shuts them all down
+sudo ltsp-setup clients reboot 5 12 --no-debug    # just ltsp05 and ltsp12
+sudo ltsp-setup clients wake --no-debug           # turns them on 1.5s apart, then
+                                                  # lists any that never reach the login screen
+```
+
+The computers come from `/etc/dnsmasq.d/ltsp-lab-hosts.conf`, generated from
+`~/lab-machines.csv`. `off`, `reboot` and `status` go over SSH as root, which
+`enable-ssh` allows for the admin user's key only. `wake` uses Wake-on-LAN,
+which has to be turned on in each computer's BIOS.
+
 ## Collecting assignments
 
 ```bash

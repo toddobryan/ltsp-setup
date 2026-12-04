@@ -263,6 +263,39 @@ class SmokeTest:
 
 
 @dataclass(frozen=True)
+class LabClients:
+    """The physical lab computers, for `ltsp-setup clients`.
+
+    The machine list is read from dnsmasq's fixed-address file, which gives
+    every lab computer its MAC, name and address (ltsp01 is 192.168.67.101,
+    and so on). It is generated from ~/lab-machines.csv by ~/lab-hosts/gen.py,
+    outside this tool, so it stays the one place a machine is listed.
+    """
+
+    hosts_file: Path = field(
+        default_factory=lambda: Path("/etc/dnsmasq.d/ltsp-lab-hosts.conf")
+    )
+    # Private key for root SSH into the clients. Empty means the admin
+    # user's ~/.ssh/id_ed25519, whose public half `clients enable-ssh`
+    # authorizes. Named explicitly because these commands run under sudo,
+    # where ssh would otherwise look in /root/.ssh.
+    ssh_key: str = ""
+    connect_timeout_s: int = 5
+    # How many clients to probe or command at once. Probing one at a time
+    # would take connect_timeout_s for every machine that is off.
+    parallel: int = 16
+    # Pause between Wake-on-LAN packets, so thirty clients don't all ask
+    # for DHCP, TFTP and the squashfs over NFS in the same second.
+    wake_delay_s: float = 1.5
+    wake_port: int = 9
+    # How long `clients wake` waits for every client to reach the login
+    # screen before reporting the ones that didn't. A cold netboot over NFS
+    # is slow, and the last client is woken about 45 seconds after the first.
+    boot_timeout_s: int = 480
+    poll_interval_s: int = 10
+
+
+@dataclass(frozen=True)
 class ImageRefresh:
     """The unattended rebuild that runs from a systemd timer.
 
@@ -400,6 +433,7 @@ class Settings:
     lab: Lab = field(default_factory=Lab)
     client_template: ClientTemplate = field(default_factory=ClientTemplate)
     smoke_test: SmokeTest = field(default_factory=SmokeTest)
+    lab_clients: LabClients = field(default_factory=LabClients)
     image_refresh: ImageRefresh = field(default_factory=ImageRefresh)
     students: Students = field(default_factory=Students)
 

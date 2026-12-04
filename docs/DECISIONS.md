@@ -612,6 +612,55 @@ production. Everything under `assignments` and one student's `turned-in` were
 checked by hand and had the expected owners and modes. See `docs/todo.md` for
 what hasn't been checked yet.
 
+### Lab computers: root SSH by key, and Wake-on-LAN
+
+Todd asked (2026-12-03) for one command to shut every lab computer down, one
+to turn them all on a second or two apart, and a list of any that didn't
+reach the login screen. Epoptes can shut machines down but doesn't always,
+and can't report on the login screen. `steps/lab_clients.py` does it over
+SSH instead.
+
+**Why the clients had no working SSH.** LTSP's `image.excludes` leaves
+`etc/ssh/ssh_host_*` out of every image, so a netbooted client has no host
+keys. Mint 22.3 starts sshd from `ssh.socket`, so port 22 still answers, but
+each connection starts an sshd that exits for want of a key. After a few of
+those, systemd stops the socket: the first attempt was reset, later ones
+refused. (LTSP also *disables* `ssh.service`, but on a socket-activated
+system that changes nothing.)
+
+**`clients enable-ssh` adds three `POST_INIT_*` lines to `ltsp.conf`'s
+`[clients]` section**, between `# BEGIN/END ltsp-setup client-ssh` markers,
+then runs `ltsp initrd`. At each boot a client makes new host keys
+(`ssh-keygen -A`), installs the admin user's public key as root's only
+authorized key, and writes an sshd drop-in allowing root by key and nobody
+else. Without that drop-in any student could SSH into a client with their
+own password. The block is patched in, not templated, because production's
+`ltsp.conf` is hand-written (see "Where things actually stand").
+
+- *Host keys made at boot, not shipped.* Anything in `ltsp.conf` or the
+  initrd can be downloaded by anyone on the lab network, so a fixed key
+  there would be public. The cost is that a client's host key changes at
+  every boot, so the server skips host key checking. On the lab's own
+  network that's acceptable: the client key still keeps everyone else out.
+- *Root, not the admin user with sudo.* The admin user's sudo on clients
+  needs a password, and a passwordless rule would have to be baked into the
+  image. Root by key needs nothing in the image at all.
+
+**Clients come from `/etc/dnsmasq.d/ltsp-lab-hosts.conf`**, which
+`~/lab-hosts/gen.py` generates from `~/lab-machines.csv` and is already
+where every computer's MAC, name and address are fixed. Reading it keeps one
+list of machines rather than two.
+
+**"Reached the login screen"** means logind has a `greeter` session
+(LightDM's login screen) or a `user` one. Unlike the smoke test's
+epoptes-client check, this does prove the desktop came up.
+
+**`clients off` arms Wake-on-LAN (`ethtool -s <nic> wol g`) before
+powering off**, because Linux often disarms it on the way down, which would
+leave `clients wake` unable to turn the machine back on. Wake-on-LAN also
+needs enabling in each machine's BIOS; that's not something this tool can
+check.
+
 ---
 
 ## Bugs found in the old code

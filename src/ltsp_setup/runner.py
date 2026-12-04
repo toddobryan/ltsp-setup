@@ -14,6 +14,7 @@ import os
 import pwd
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
@@ -378,6 +379,49 @@ class Runner:
             return ""
         return result.stdout or ""
 
+    def inspect(
+        self, argv: Sequence[str], *, timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a read-only command and return the whole result, quietly.
+
+        Always runs for real, even in a dry run, like :meth:`read_command`,
+        but for callers that need the exit status and stderr rather than
+        just stdout -- whether an SSH probe was refused or timed out is the
+        answer, not an error. Logged but not printed, since a status check
+        across a whole lab would otherwise be a screen of identical lines.
+        Use this only for commands with no side effects.
+
+        A command that is missing, or still running after ``timeout``
+        seconds, comes back as a failed result with the reason in stderr.
+        """
+        argv = [str(a) for a in argv]
+        logger.info("inspect: %s", shlex.join(argv))
+        try:
+            return subprocess.run(
+                argv, text=True, capture_output=True, check=False, timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(
+                argv, 124, "", f"still running after {timeout}s"
+            )
+        except OSError as error:
+            return subprocess.CompletedProcess(argv, 127, "", str(error))
+
+    def wake_on_lan(self, mac: str, broadcast: str, port: int = 9) -> None:
+        """Broadcast a Wake-on-LAN magic packet for ``mac``.
+
+        Sent to ``broadcast``, the LTSP network's broadcast address, so it
+        leaves on that network's interface and reaches every client on it.
+        """
+        packet = magic_packet(mac)
+        self._show("wake-on-lan", f"{mac} via {broadcast}:{port}")
+        logger.info("wake-on-lan: %s via %s:%d", mac, broadcast, port)
+        if self.dry_run:
+            return
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.sendto(packet, (broadcast, port))
+
     def exists(self, path: Path) -> bool:
         """True if ``path`` exists.
 
@@ -592,6 +636,18 @@ class Runner:
         uid = pwd.getpwnam(user).pw_uid
         gid = grp.getgrnam(group).gr_gid
         os.chown(path, uid, gid)
+
+
+def magic_packet(mac: str) -> bytes:
+    """The Wake-on-LAN payload for ``mac``: six 0xff bytes, then the MAC 16 times."""
+    digits = mac.replace(":", "").replace("-", "")
+    if len(digits) != 12:
+        raise StepFailed(f"{mac!r} is not a MAC address.")
+    try:
+        address = bytes.fromhex(digits)
+    except ValueError:
+        raise StepFailed(f"{mac!r} is not a MAC address.") from None
+    return b"\xff" * 6 + address * 16
 
 
 def _open_dir_nofollow(
