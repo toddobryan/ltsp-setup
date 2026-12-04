@@ -202,6 +202,18 @@ class ClientTemplate:
     # Name of the raw source image built under /srv/ltsp for `ltsp image`.
     image_name: str = "ltsp-client-template"
     shutdown_timeout_s: int = 120
+    # Extra mksquashfs arguments for `ltsp image --mksquashfs-params`, split
+    # on whitespace by ltsp itself. Empty means mksquashfs's own default,
+    # gzip. Todd chose zstd (2026-12-03) for faster builds and faster client
+    # reads. Measured on the production server (Xeon E5-2430, 12 threads)
+    # compressing 6.7 GB of its own /usr:
+    #   gzip       117 s  2243 MB
+    #   zstd -3     34 s  2305 MB
+    #   zstd -9     62 s  2175 MB
+    #   zstd -15   190 s  2059 MB   (mksquashfs's default zstd level)
+    # Level 9 beats gzip on both time and size. Clients need a kernel with
+    # CONFIG_SQUASHFS_ZSTD, which Mint 22.3's has.
+    mksquashfs_params: str = "-comp zstd -Xcompression-level 9"
 
     # Public HTTPS clone URL. The template has no deploy key and shouldn't
     # need one -- `image refresh` re-clones the checkout on every run, since

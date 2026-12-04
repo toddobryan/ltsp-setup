@@ -476,13 +476,20 @@ def run_ltsp_image(ctx: Context, image_name: str | None = None) -> str:
     failure -- the real "only one image is live" guarantee still comes from
     ``DEFAULT_IMAGE`` in ``ltsp.conf`` naming exactly one of them.
 
+    ``--mksquashfs-params`` comes from ``client_template.mksquashfs_params``
+    (zstd by default; see ``config.py``) and is left off when that is empty.
+
     Returns:
         The name this build was published under, so the caller can report
         it (and pass it to ``set_default_image`` once it's been tested).
     """
     name = image_name or dated_image_name(ctx)
     raw_path = raw_image_path(ctx, name)
-    ctx.runner.run(["ltsp", "image", "--backup", "0", name])
+    argv = ["ltsp", "image", "--backup", "0"]
+    params = ctx.settings.client_template.mksquashfs_params
+    if params:
+        argv += ["--mksquashfs-params", params]
+    ctx.runner.run([*argv, name])
     # Runner.remove() only prints when the path already exists on disk,
     # which the raw file never does in a dry run (the convert is faked
     # there). Use `rm -f` directly so the cleanup step still shows up when

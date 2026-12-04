@@ -87,7 +87,43 @@ def test_build_image_converts_and_builds_under_the_same_name(
     name = image.build_image(ctx)
     printed = capsys.readouterr().out
     assert f"/srv/ltsp/{name}.img" in printed
-    assert f"ltsp image --backup 0 {name}" in printed
+    ltsp_image = next(line for line in printed.splitlines() if "ltsp image" in line)
+    assert ltsp_image.rstrip().endswith(f" {name}")
+
+
+def test_ltsp_image_passes_mksquashfs_params_as_one_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ltsp word-splits --mksquashfs-params itself, so it must arrive as a
+    single argv element, not pre-split into separate arguments.
+    """
+    ctx = Context(Settings(), Runner(dry_run=True))
+    calls = _record_calls(ctx, monkeypatch)
+    image.run_ltsp_image(ctx, "some-image")
+    assert calls[0] == [
+        "ltsp",
+        "image",
+        "--backup",
+        "0",
+        "--mksquashfs-params",
+        "-comp zstd -Xcompression-level 9",
+        "some-image",
+    ]
+
+
+def test_ltsp_image_omits_mksquashfs_params_when_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = dataclasses.replace(
+        Settings(),
+        client_template=dataclasses.replace(
+            Settings().client_template, mksquashfs_params=""
+        ),
+    )
+    ctx = Context(settings, Runner(dry_run=True))
+    calls = _record_calls(ctx, monkeypatch)
+    image.run_ltsp_image(ctx, "some-image")
+    assert calls[0] == ["ltsp", "image", "--backup", "0", "some-image"]
 
 
 def test_convert_to_raw_returns_the_configured_image_path() -> None:
