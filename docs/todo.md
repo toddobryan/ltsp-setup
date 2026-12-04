@@ -56,15 +56,6 @@ tweaks (those go in `desktop-polish-todo.md`) and aren't design decisions
       carries `-o DPkg::Lock::Timeout=` (`Settings.apt_lock_timeout_s`,
       600s), so an `apt-daily` timer holding the lock delays a rebuild
       instead of failing it.
-- [ ] **Add `openssh-server` to the client image** (2026-09-09). There is
-      currently no way to reach a running thin client from the server:
-      `CLIENT_PACKAGES` doesn't include it, and `nc -z` against all six
-      live clients confirmed port 22 closed. Came up wanting to shut the
-      clients down remotely before a server reboot, which turned out to be
-      impossible. Worth weighing the tradeoff first — sshd on every client
-      is also more attack surface on a network students have physical
-      access to, so key-only auth (no passwords) should probably come with
-      it.
 - [ ] **Work out why Epoptes can't shut clients down** (2026-09-09). Todd:
       "I can't kill them with Epoptes, either." Not a missing-agent
       problem — the server had 219 established connections on port 789 at
@@ -73,7 +64,27 @@ tweaks (those go in `desktop-polish-todo.md`) and aren't design decisions
       needs to be in the `epoptes` group, and the agent needs to be running
       with enough privilege to power the machine off). Epoptes is the
       purpose-built tool for this and is already installed on both ends, so
-      this may be a better answer than sshd above, or a complement to it.
+      this may be a better answer than sshd (now done; see Done), or a
+      complement to it.
+
+      **Found 2026-12-03:** most of those connections are dead. When a
+      client stops answering, `daemon/bashplex.py::ping_timed_out` marks it
+      timed out but never closes the connection, and stops pinging, so the
+      kernel never notices either. Every client switched off uncleanly
+      leaves one behind for good: there were 258 for 30 clients, 209 of
+      them from `ltsp18`, which was off. The fix is to drop the connection
+      in `ping_timed_out` (`self.transport.abortConnection()`); a client that
+      was only slow reconnects by itself. Same kind of patch as the
+      notification one below. `sudo systemctl restart epoptes` clears them
+      in the meantime.
+
+      That doesn't explain everything: that evening, "Shut down" for all
+      clients left 10 running, and each of the 10 had a *live* connection
+      (answering pings every 10 s). The daemon log shows the GUI's own
+      connection to the daemon dropping twice during it (22:06:25,
+      22:09:14), which may have cut off the commands partway. Not
+      confirmed. Retrying after restarting the daemon didn't help either.
+      Now that `ltsp-setup clients off` works, this matters less.
 
 ## What to check after the first weekend run
 
@@ -116,7 +127,69 @@ that breaks:
       Either a small `ltsp-setup server purge-kernels`, or just do it by
       hand once.
 
+- [ ] **Make the epoptes notification patch a setup step.** The epoptes
+      GUI (run over `ssh -X`) froze ~25 s on every client connect/disconnect:
+      `ui/notifications.py` retries a D-Bus notification call that always
+      times out when no notification daemon is on the server session bus.
+      `patches/epoptes-notifications-timeout.patch` stops retrying after the
+      first failure. Applied by hand 2026-12-03; an epoptes package upgrade
+      will overwrite it. Re-apply with
+      `sudo patch -p1 -d / < patches/epoptes-notifications-timeout.patch`.
+
+      **That patch doesn't work on its own** (found the same evening): the
+      freeze came back. `enqueue()` re-runs `__init__` after 10 s without a
+      notification, which resets `self.shown_error`, and each failed call
+      takes ~25 s, so the flag is always reset before it helps.
+      `~sysadmin/epoptes-notify-fix.patch` (made against the
+      already-patched file) moves the flag onto the class
+      (`NotifyQueue.daemon_missing`), where `__init__` can't reset it. Fold
+      both into one patch against the stock file before relying on
+      re-applying it.
+
+## Replacing Epoptes
+
+Todd, 2026-12-03: Epoptes is missing things he wants, starting with a
+command line. Build on `ltsp-setup clients` instead, which already has root
+SSH on every client (`clients enable-ssh`), dry runs, and a machine list.
+In this order, since broadcast reuses the lock window:
+
+- [ ] **`clients lock [--message ...]` / `clients unlock`.** A full-screen
+      window on each logged-in student's display that grabs the keyboard and
+      mouse and shows the message; unlock closes it. Not `loginctl
+      lock-sessions`: a student can unlock that with their own password. A
+      small Python script copied over SSH and run as the student, so nothing
+      goes in the image.
+- [ ] **`clients windows` / `clients close PATTERN`.** List every desk's
+      window titles (a text view of who is doing what), and close the
+      windows whose titles match, with the usual dry run first. Limits: a
+      Chrome window's title is only its current tab, so a game in a
+      background tab won't match, and closing by title closes the whole
+      window.
+- [ ] **Block game sites at the server's DNS.** dnsmasq on the server is
+      the clients' DNS, so one `address=/site/` line per site blocks it for
+      the whole lab, or use Chrome's managed `URLBlocklist` in the image.
+      This prevents the problem instead of chasing it, so it may well matter
+      more than `close`.
+- [ ] **`clients broadcast ltspNN` / `clients broadcast --stop`.** Show one
+      student's screen on every desk. `x11vnc -viewonly` on the source,
+      `x11vnc -reflect` on the server so the source encodes one stream
+      instead of thirty, and a full-screen view-only viewer on every other
+      desk with input locked by the lock window. First check which VNC
+      server and viewer the image already has (`epoptes-client` usually
+      brings `x11vnc`).
+- [ ] **Retire Epoptes** once these work, including the screen-assist
+      (VNC to one desk) that it does now.
+
 ## Done
+
+- [x] **SSH into the clients** (asked for 2026-09-09, done 2026-12-03).
+      `openssh-server` was in the image all along. The clients had no host
+      keys, because LTSP's `image.excludes` leaves them out, so the
+      socket-activated sshd exited on every connection. `ltsp-setup clients
+      enable-ssh` (`2c7771e`) adds `POST_INIT_*` lines to `ltsp.conf` that
+      make host keys at boot, authorize the admin key for root, and turn off
+      password logins for everyone. Nothing changed in the image. Verified on
+      `ltsp04`, which also proved Wake-on-LAN works (`clients wake`).
 
 - [x] **Install the HP LaserJet connected by USB** (2026-08-27). Installed
       as `Lexmark-MS810-Series` on the server, confirmed
